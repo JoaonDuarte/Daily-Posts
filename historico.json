@@ -1,0 +1,11 @@
+{
+  "posts_anteriores": [
+    "Testes negativos de API e validações além do 200 OK no Postman",
+    "Investigação de dados e triggers silenciosas no PostgreSQL vs UI",
+    "Shift-Left Testing e participação do QA nos refinamentos",
+    "Queries SQL com LEFT JOIN e GROUP BY para integridade referencial",
+    "Testes Exploratórios Estruturados com Session-Based Test Management",
+    "Uso de terminal Linux e Shell Script (grep, tail, awk) na rotina de QA",
+    "Como estruturar um reporte de bug técnico que acelera a correção"
+  ]
+}
