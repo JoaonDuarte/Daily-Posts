@@ -11,7 +11,7 @@ app = Flask(__name__)
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 LINKEDIN_TOKEN = os.environ["LINKEDIN_ACCESS_TOKEN"]
 PERSON_ID = os.environ["LINKEDIN_PERSON_ID"]
-CRON_SECRET = os.environ["CRON_SECRET"] # Senha que você vai criar
+CRON_SECRET = os.environ["CRON_SECRET"]
 
 PILARES = {
     0: "Pilar A - Manual Testing & QA (Testes Exploratórios, Risk-Based Testing, Root Cause Analysis, Estratégia de Testes)",
@@ -37,10 +37,13 @@ REGRAS DO POST:
 - Vá direto ao ponto com exemplos práticos, cenários reais ou trechos curtos de código/SQL quando fizer sentido.
 - Sem clichês motivacionais, sem parecer texto de IA, sem começar com "Você sabia que...?".
 - Parágrafos curtos, escaneáveis, emojis com moderação e 3 a 5 hashtags relevantes no final.
-- Retorne APENAS um JSON válido: {"tema": "resumo curto", "texto_post": "texto completo"}
+- Retorne APENAS um JSON válido com 3 chaves:
+  1. "tema": resumo curto do post
+  2. "texto_post": texto completo pronto para o LinkedIn
+  3. "prompt_imagem": prompt em INGLÊS descrevendo uma ilustração editorial limpa, minimalista, moderna e tecnológica (estilo flat vector / isometric tech diagram, fundo escuro ou limpo, sem textos longos dentro da imagem) que represente visualmente o conceito técnico do post.
 """
 
-def gerar_post(pilar_do_dia: str) -> str:
+def gerar_conteudo(pilar_do_dia: str) -> dict:
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = f"""
     Crie uma publicação inédita para o LinkedIn focada especificamente no tema: {pilar_do_dia}.
@@ -56,25 +59,98 @@ def gerar_post(pilar_do_dia: str) -> str:
             temperature=0.85,
         ),
     )
-    dados = json.loads(response.text)
-    return dados["texto_post"]
+    return json.loads(response.text)
 
-def publicar_linkedin(texto: str):
+def gerar_imagem(prompt_imagem: str) -> bytes | None:
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        result = client.models.generate_images(
+            model="imagen-3.0-generate-002",
+            prompt=f"{prompt_imagem}. Clean modern software engineering editorial illustration, minimal, high contrast, no gibberish text, 16:9 aspect ratio.",
+            config=types.GenerateImagesConfig(
+                number_of_images=1,
+                output_mime_type="image/jpeg",
+                aspect_ratio="16:9",
+            ),
+        )
+        return result.generated_images[0].image.image_bytes
+    except Exception as e:
+        print(f"Aviso: falha ao gerar imagem ({e}). Seguindo apenas com texto.")
+        return None
+
+def upload_imagem_linkedin(image_bytes: bytes) -> str | None:
+    try:
+        # Passo 1: Registrar upload
+        register_url = "https://api.linkedin.com/v2/assets?action=registerUpload"
+        headers = {
+            "Authorization": f"Bearer {LINKEDIN_TOKEN}",
+            "Content-Type": "application/json",
+        }
+        register_payload = {
+            "registerUploadRequest": {
+                "recipes": ["urn:li:digitalmediaRecipe:feedshare-image"],
+                "owner": f"urn:li:person:{PERSON_ID}",
+                "serviceRelationships": [
+                    {
+                        "relationshipType": "OWNER",
+                        "identifier": "urn:li:userGeneratedContent",
+                    }
+                ],
+            }
+        }
+        reg_resp = requests.post(register_url, headers=headers, json=register_payload, timeout=30)
+        reg_resp.raise_for_status()
+        reg_data = reg_resp.json()
+
+        upload_url = reg_data["value"]["uploadMechanism"][
+            "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"
+        ]["uploadUrl"]
+        asset_urn = reg_data["value"]["asset"]
+
+        # Passo 2: Enviar bytes da imagem
+        upload_headers = {
+            "Authorization": f"Bearer {LINKEDIN_TOKEN}",
+            "Content-Type": "image/jpeg",
+        }
+        up_resp = requests.put(upload_url, headers=upload_headers, data=image_bytes, timeout=30)
+        up_resp.raise_for_status()
+
+        return asset_urn
+    except Exception as e:
+        print(f"Aviso: falha no upload da imagem ({e}). Seguindo apenas com texto.")
+        return None
+
+def publicar_linkedin(texto: str, asset_urn: str | None = None):
     url = "https://api.linkedin.com/v2/ugcPosts"
     headers = {
         "Authorization": f"Bearer {LINKEDIN_TOKEN}",
         "Content-Type": "application/json",
         "X-Restli-Protocol-Version": "2.0.0",
     }
+
+    if asset_urn:
+        share_content = {
+            "shareCommentary": {"text": texto},
+            "shareMediaCategory": "IMAGE",
+            "media": [
+                {
+                    "status": "READY",
+                    "description": {"text": "Ilustração técnica sobre Quality Assurance"},
+                    "media": asset_urn,
+                    "title": {"text": "QA & Software Testing"},
+                }
+            ],
+        }
+    else:
+        share_content = {
+            "shareCommentary": {"text": texto},
+            "shareMediaCategory": "NONE",
+        }
+
     payload = {
         "author": f"urn:li:person:{PERSON_ID}",
         "lifecycleState": "PUBLISHED",
-        "specificContent": {
-            "com.linkedin.ugc.ShareContent": {
-                "shareCommentary": {"text": texto},
-                "shareMediaCategory": "NONE",
-            }
-        },
+        "specificContent": {"com.linkedin.ugc.ShareContent": share_content},
         "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=30)
@@ -88,10 +164,22 @@ def trigger_post():
         return jsonify({"erro": "Não autorizado"}), 401
 
     pilar_hoje = PILARES[datetime.now().weekday()]
-    texto_post = gerar_post(pilar_hoje)
-    resultado = publicar_linkedin(texto_post)
+    conteudo = gerar_conteudo(pilar_hoje)
 
-    return jsonify({"status": "publicado", "pilar": pilar_hoje, "id": resultado.get("id")}), 200
+    # Tenta gerar e subir a imagem (se falhar, posta só o texto)
+    asset_urn = None
+    image_bytes = gerar_imagem(conteudo.get("prompt_imagem", pilar_hoje))
+    if image_bytes:
+        asset_urn = upload_imagem_linkedin(image_bytes)
+
+    resultado = publicar_linkedin(conteudo["texto_post"], asset_urn)
+
+    return jsonify({
+        "status": "publicado",
+        "pilar": pilar_hoje,
+        "com_imagem": bool(asset_urn),
+        "id": resultado.get("id")
+    }), 200
 
 @app.route("/", methods=["GET"])
 def health():
