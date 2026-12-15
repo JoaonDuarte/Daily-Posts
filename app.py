@@ -48,7 +48,7 @@ def gerar_post(pilar_do_dia: str) -> str:
     Data de referência para variar o exemplo: {datetime.now().strftime('%d/%m/%Y')}.
     """
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
