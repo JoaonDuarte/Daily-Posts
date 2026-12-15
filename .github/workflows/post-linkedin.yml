@@ -1,0 +1,41 @@
+name: Publicar Post Diario no LinkedIn
+
+on:
+  schedule:
+    # Roda todos os dias às 15:00 UTC (12:00 Horário de Brasília)
+    # Se quiser apenas terça e quinta, mude para: '0 15 * * 2,4'
+    - cron: '0 15 * * *'
+  workflow_dispatch: # Permite rodar manualmente pela aba Actions para testar
+
+permissions:
+  contents: write # Necessário para atualizar o historico.json no repositório
+
+jobs:
+  postar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Gerar e publicar no LinkedIn
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
+          LINKEDIN_PERSON_ID: ${{ secrets.LINKEDIN_PERSON_ID }}
+        run: python main.py
+
+      - name: Salvar novo tema no historico.json
+        run: |
+          git config --local user.email "actions@github.com"
+          git config --local user.name "GitHub Actions"
+          git add historico.json
+          git commit -m "chore: atualiza historico de posts" || exit 0
+          git push
