@@ -161,7 +161,7 @@ def publicar_linkedin(texto: str, asset_urn: str | None = None):
 def trigger_post():
     token_recebido = request.args.get("key") or request.headers.get("X-Cron-Secret")
     if token_recebido != CRON_SECRET:
-        return jsonify({"erro": "Não autorizado"}), 401
+        return "Nao autorizado", 401
 
     pilar_hoje = PILARES[datetime.now().weekday()]
     conteudo = gerar_conteudo(pilar_hoje)
@@ -174,12 +174,8 @@ def trigger_post():
 
     resultado = publicar_linkedin(conteudo["texto_post"], asset_urn)
 
-    return jsonify({
-        "status": "publicado",
-        "pilar": pilar_hoje,
-        "com_imagem": bool(asset_urn),
-        "id": resultado.get("id")
-    }), 200
+    print(f"Post publicado com sucesso | Pilar: {pilar_hoje} | Imagem: {bool(asset_urn)} | ID: {resultado.get('id')}")
+    return "OK", 200
 
 @app.route("/", methods=["GET"])
 def health():
