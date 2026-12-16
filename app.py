@@ -1,3 +1,4 @@
+import time
 import json
 import os
 from datetime import datetime
@@ -50,16 +51,24 @@ def gerar_conteudo(pilar_do_dia: str) -> dict:
     Traga um ângulo específico, prático e diferente de introduções genéricas.
     Data de referência para variar o exemplo: {datetime.now().strftime('%d/%m/%Y')}.
     """
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_INSTRUCTION,
-            response_mime_type="application/json",
-            temperature=0.85,
-        ),
-    )
-    return json.loads(response.text)
+    
+    for tentativa in range(3):
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTION,
+                    response_mime_type="application/json",
+                    temperature=0.85,
+                ),
+            )
+            return json.loads(response.text)
+        except Exception as e:
+            if tentativa == 2:
+                raise
+            print(f"API ocupada (tentativa {tentativa + 1}/3). A aguardar 5s... Erro: {e}")
+            time.sleep(5)
 
 def gerar_imagem(prompt_imagem: str) -> bytes | None:
     try:
