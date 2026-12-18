@@ -54,11 +54,9 @@ def gerar_conteudo(pilar_do_dia: str) -> dict:
     """
 
     modelos = [
+        "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
     ]
-
     ultimo_erro = None
     for modelo in modelos:
         for tentativa in range(2):
