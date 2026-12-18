@@ -1,5 +1,6 @@
 import time
 import json
+import threading
 import os
 from datetime import datetime
 import requests
@@ -175,24 +176,36 @@ def publicar_linkedin(texto: str, asset_urn: str | None = None):
     resp.raise_for_status()
     return resp.json()
 
+def executar_postagem():
+    try:
+        pilar_hoje = PILARES[datetime.now().weekday()]
+        conteudo = gerar_conteudo(pilar_hoje)
+
+        # Limpa eventuais blocos markdown caso o modelo envie ```json ... ```
+        if isinstance(conteudo, str):
+            conteudo = json.loads(
+                conteudo.strip().removeprefix("```json").removesuffix("```").strip()
+            )
+
+        asset_urn = None
+        image_bytes = gerar_imagem(conteudo.get("prompt_imagem", pilar_hoje))
+        if image_bytes:
+            asset_urn = upload_imagem_linkedin(image_bytes)
+
+        resultado = publicar_linkedin(conteudo["texto_post"], asset_urn)
+        print(f"Post publicado com sucesso | Pilar: {pilar_hoje} | Imagem: {bool(asset_urn)} | ID: {resultado.get('id')}")
+
+    except Exception as e:
+        print(f"Erro ao publicar em background: {e}")
+
 @app.route("/postar", methods=["GET", "POST"])
 def trigger_post():
     token_recebido = request.args.get("key") or request.headers.get("X-Cron-Secret")
     if token_recebido != CRON_SECRET:
         return "Nao autorizado", 401
 
-    pilar_hoje = PILARES[datetime.now().weekday()]
-    conteudo = gerar_conteudo(pilar_hoje)
-
-    # Tenta gerar e subir a imagem (se falhar, posta só o texto)
-    asset_urn = None
-    image_bytes = gerar_imagem(conteudo.get("prompt_imagem", pilar_hoje))
-    if image_bytes:
-        asset_urn = upload_imagem_linkedin(image_bytes)
-
-    resultado = publicar_linkedin(conteudo["texto_post"], asset_urn)
-
-    print(f"Post publicado com sucesso | Pilar: {pilar_hoje} | Imagem: {bool(asset_urn)} | ID: {resultado.get('id')}")
+    # Dispara a postagem em segundo plano e responde na hora
+    threading.Thread(target=executar_postagem).start()
     return "OK", 200
 
 @app.route("/", methods=["GET"])
