@@ -81,20 +81,21 @@ def gerar_conteudo(pilar_do_dia: str) -> dict:
 def gerar_imagem(prompt_imagem: str) -> bytes | None:
     try:
         client = genai.Client(api_key=GEMINI_API_KEY)
-        result = client.models.generate_images(
-            model="imagen-3.0-generate-002",
-            prompt=f"{prompt_imagem}. Clean modern software engineering editorial illustration, minimal, high contrast, no gibberish text, 16:9 aspect ratio.",
-            config=types.GenerateImagesConfig(
-                number_of_images=1,
-                output_mime_type="image/jpeg",
-                aspect_ratio="16:9",
+        response = client.models.generate_content(
+            model="gemini-2.5-flash-image",
+            contents=f"{prompt_imagem}. Clean modern software engineering editorial illustration, minimal, high contrast, no gibberish text.",
+            config=types.GenerateContentConfig(
+                response_modalities=["IMAGE"],
             ),
         )
-        return result.generated_images[0].image.image_bytes
+        for part in response.candidates[0].content.parts:
+            if part.inline_data:
+                return part.inline_data.data
+        return None
     except Exception as e:
         print(f"Aviso: falha ao gerar imagem ({e}). Seguindo apenas com texto.")
         return None
-
+        
 def upload_imagem_linkedin(image_bytes: bytes) -> str | None:
     try:
         # Passo 1: Registrar upload
