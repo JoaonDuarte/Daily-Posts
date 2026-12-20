@@ -1,12 +1,17 @@
-import time
+import io
 import json
-import threading
 import os
+import textwrap
+import threading
+import time
+import traceback
 from datetime import datetime
+
 import requests
-from flask import Flask, request, jsonify
+from flask import Flask, jsonify, request
 from google import genai
 from google.genai import types
+from PIL import Image, ImageDraw, ImageFont
 
 app = Flask(__name__)
 
@@ -22,7 +27,7 @@ PILARES = {
     3: "Pilar D - QA & Desenvolvimento (Linux, Shell Script, Golang, CI/CD, Git, Shift-Left Testing, Automação)",
     4: "Pilar E - Comunicação & Liderança QA (Reporte de bugs técnico, Critérios de aceitação, Colaboração QA e Devs)",
     5: "Pilar F - Reflexões & Carreira QA (Evolução de QA Manual para QA Técnico, Pensamento crítico, Erros comuns)",
-    6: "Pilar C ou B - Caso prático real combinando validação de API com conferência de dados no PostgreSQL"
+    6: "Pilar C ou B - Caso prático real combinando validação de API com conferência de dados no PostgreSQL",
 }
 
 SYSTEM_INSTRUCTION = """
@@ -39,11 +44,11 @@ REGRAS DO POST:
 - Vá direto ao ponto com exemplos práticos, cenários reais ou trechos curtos de código/SQL quando fizer sentido.
 - Sem clichês motivacionais, sem parecer texto de IA, sem começar com "Você sabia que...?".
 - Parágrafos curtos, escaneáveis, emojis com moderação e 3 a 5 hashtags relevantes no final.
-- Retorne APENAS um JSON válido com 3 chaves:
-  1. "tema": resumo curto do post
+- Retorne APENAS um JSON válido com 2 chaves:
+  1. "tema": título curto e objetivo (até 8 palavras) para aparecer no card visual do post
   2. "texto_post": texto completo pronto para o LinkedIn
-  3. "prompt_imagem": prompt em INGLÊS descrevendo uma ilustração editorial limpa, minimalista, moderna e tecnológica (estilo flat vector / isometric tech diagram, fundo escuro ou limpo, sem textos longos dentro da imagem) que represente visualmente o conceito técnico do post.
 """
+
 
 def gerar_conteudo(pilar_do_dia: str) -> dict:
     client = genai.Client(api_key=GEMINI_API_KEY)
@@ -70,7 +75,15 @@ def gerar_conteudo(pilar_do_dia: str) -> dict:
                         temperature=0.85,
                     ),
                 )
-                return json.loads(response.text)
+                texto_limpo = response.text.strip()
+                if texto_limpo.startswith("```"):
+                    texto_limpo = (
+                        texto_limpo.removeprefix("```json")
+                        .removeprefix("```")
+                        .removesuffix("```")
+                        .strip()
+                    )
+                return json.loads(texto_limpo)
             except Exception as e:
                 ultimo_erro = e
                 print(f"Modelo {modelo} indisponível (tentativa {tentativa + 1}/2): {e}")
@@ -78,24 +91,52 @@ def gerar_conteudo(pilar_do_dia: str) -> dict:
 
     raise ultimo_erro
 
-def gerar_imagem(prompt_imagem: str) -> bytes | None:
+
+def gerar_imagem_card(titulo: str, pilar: str) -> bytes | None:
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(
-            model="gemini-2.5-flash-image",
-            contents=f"{prompt_imagem}. Clean modern software engineering editorial illustration, minimal, high contrast, no gibberish text.",
-            config=types.GenerateContentConfig(
-                response_modalities=["IMAGE"],
-            ),
+        largura, altura = 1200, 628  # Proporção ideal para o feed do LinkedIn
+        img = Image.new("RGB", (largura, altura), color="#0D1117")
+        draw = ImageDraw.Draw(img)
+
+        # Borda lateral de destaque
+        draw.rectangle([0, 0, 14, altura], fill="#38BDF8")
+
+        # Carrega fonte padrão do Linux (ou fallback)
+        try:
+            font_tag = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 24)
+            font_titulo = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 48)
+            font_footer = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
+        except Exception:
+            font_tag = font_titulo = font_footer = ImageFont.load_default()
+
+        # Tag do Pilar no topo
+        tag_texto = pilar.split("-")[0].strip().upper() if "-" in pilar else "QA & BACKEND"
+        draw.text((80, 90), f"// {tag_texto}", fill="#38BDF8", font=font_tag)
+
+        # Título quebrado em linhas
+        linhas = textwrap.wrap(titulo, width=30)
+        y = 190
+        for linha in linhas[:4]:
+            draw.text((80, y), linha, fill="#F8FAFC", font=font_titulo)
+            y += 68
+
+        # Rodapé minimalista
+        draw.line([(80, altura - 110), (largura - 80, altura - 110)], fill="#1E293B", width=2)
+        draw.text(
+            (80, altura - 80),
+            "Quality Assurance  •  API Testing  •  PostgreSQL",
+            fill="#94A3B8",
+            font=font_footer,
         )
-        for part in response.candidates[0].content.parts:
-            if part.inline_data:
-                return part.inline_data.data
-        return None
+
+        buffer = io.BytesIO()
+        img.save(buffer, format="PNG")
+        return buffer.getvalue()
     except Exception as e:
-        print(f"Aviso: falha ao gerar imagem ({e}). Seguindo apenas com texto.")
+        print(f"Aviso: falha ao gerar card com Pillow ({e}). Seguindo apenas com texto.")
         return None
-        
+
+
 def upload_imagem_linkedin(image_bytes: bytes) -> str | None:
     try:
         # Passo 1: Registrar upload
@@ -125,10 +166,11 @@ def upload_imagem_linkedin(image_bytes: bytes) -> str | None:
         ]["uploadUrl"]
         asset_urn = reg_data["value"]["asset"]
 
-        # Passo 2: Enviar bytes da imagem
+        # Passo 2: Enviar bytes da imagem detectando PNG ou JPEG automaticamente
+        content_type = "image/png" if image_bytes.startswith(b"\x89PNG") else "image/jpeg"
         upload_headers = {
             "Authorization": f"Bearer {LINKEDIN_TOKEN}",
-            "Content-Type": "image/jpeg",
+            "Content-Type": content_type,
         }
         up_resp = requests.put(upload_url, headers=upload_headers, data=image_bytes, timeout=30)
         up_resp.raise_for_status()
@@ -137,6 +179,7 @@ def upload_imagem_linkedin(image_bytes: bytes) -> str | None:
     except Exception as e:
         print(f"Aviso: falha no upload da imagem ({e}). Seguindo apenas com texto.")
         return None
+
 
 def publicar_linkedin(texto: str, asset_urn: str | None = None):
     url = "https://api.linkedin.com/v2/ugcPosts"
@@ -175,27 +218,38 @@ def publicar_linkedin(texto: str, asset_urn: str | None = None):
     resp.raise_for_status()
     return resp.json()
 
+
 def executar_postagem():
     try:
+        print("Iniciando execução em background...")
         pilar_hoje = PILARES[datetime.now().weekday()]
         conteudo = gerar_conteudo(pilar_hoje)
 
-        # Limpa eventuais blocos markdown caso o modelo envie ```json ... ```
         if isinstance(conteudo, str):
             conteudo = json.loads(
                 conteudo.strip().removeprefix("```json").removesuffix("```").strip()
             )
 
         asset_urn = None
-        image_bytes = gerar_imagem(conteudo.get("prompt_imagem", pilar_hoje))
+        image_bytes = gerar_imagem_card(
+            conteudo.get("tema", "Quality Assurance na Prática"),
+            pilar_hoje,
+        )
         if image_bytes:
+            print(f"Card gerado ({len(image_bytes)} bytes). Enviando ao LinkedIn...")
             asset_urn = upload_imagem_linkedin(image_bytes)
+        else:
+            print("Sem imagem gerada. Publicando apenas texto.")
 
         resultado = publicar_linkedin(conteudo["texto_post"], asset_urn)
-        print(f"Post publicado com sucesso | Pilar: {pilar_hoje} | Imagem: {bool(asset_urn)} | ID: {resultado.get('id')}")
+        print(
+            f"Post publicado com sucesso | Pilar: {pilar_hoje} | Imagem: {bool(asset_urn)} | ID: {resultado.get('id')}"
+        )
 
     except Exception as e:
-        print(f"Erro ao publicar em background: {e}")
+        print(f"ERRO ao publicar em background: {e}")
+        traceback.print_exc()
+
 
 @app.route("/postar", methods=["GET", "POST"])
 def trigger_post():
@@ -203,13 +257,14 @@ def trigger_post():
     if token_recebido != CRON_SECRET:
         return "Nao autorizado", 401
 
-    # Dispara a postagem em segundo plano e responde na hora
     threading.Thread(target=executar_postagem).start()
     return "OK", 200
+
 
 @app.route("/", methods=["GET"])
 def health():
     return "OK", 200
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
