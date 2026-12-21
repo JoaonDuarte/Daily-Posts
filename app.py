@@ -92,40 +92,76 @@ def gerar_conteudo(pilar_do_dia: str) -> dict:
     raise ultimo_erro
 
 
-def gerar_imagem_card(titulo: str, pilar: str) -> bytes | None:
+def gerar_imagem_card(titulo: str, subtitulo: str, itens_card: list, pilar: str) -> bytes | None:
     try:
-        largura, altura = 1200, 628  # Proporção ideal para o feed do LinkedIn
-        img = Image.new("RGB", (largura, altura), color="#0D1117")
+        largura, altura = 1200, 675  # 16:9 mais equilibrado no feed
+        img = Image.new("RGB", (largura, altura), color="#0B0F19")
         draw = ImageDraw.Draw(img)
 
-        # Borda lateral de destaque
-        draw.rectangle([0, 0, 14, altura], fill="#38BDF8")
+        # Grade sutil de fundo (visual técnico/blueprint)
+        for x in range(0, largura, 48):
+            draw.line([(x, 0), (x, altura)], fill="#111827", width=1)
+        for y in range(0, altura, 48):
+            draw.line([(0, y), (largura, y)], fill="#111827", width=1)
 
-        # Carrega fonte padrão do Linux (ou fallback)
+        # Carrega fontes
         try:
-            font_tag = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 24)
-            font_titulo = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 48)
-            font_footer = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
+            font_tag = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 20)
+            font_titulo = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 44)
+            font_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 24)
+            font_item = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 23)
+            font_footer = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
         except Exception:
-            font_tag = font_titulo = font_footer = ImageFont.load_default()
+            font_tag = font_titulo = font_sub = font_item = font_footer = ImageFont.load_default()
 
-        # Tag do Pilar no topo
+        # Moldura de janela moderna (card principal)
+        draw.rounded_rectangle([48, 42, largura - 48, altura - 42], radius=20, fill="#0F172A", outline="#1E293B", width=2)
+
+        # Barra superior estilo IDE / Terminal
+        draw.rounded_rectangle([48, 42, largura - 48, 92], radius=20, fill="#1E293B")
+        draw.rectangle([48, 72, largura - 48, 92], fill="#1E293B")
+        draw.ellipse([78, 60, 92, 74], fill="#EF4444")
+        draw.ellipse([102, 60, 116, 74], fill="#F59E0B")
+        draw.ellipse([126, 60, 140, 74], fill="#10B981")
+
+        # Badge do Pilar na barra superior
         tag_texto = pilar.split("-")[0].strip().upper() if "-" in pilar else "QA & BACKEND"
-        draw.text((80, 90), f"// {tag_texto}", fill="#38BDF8", font=font_tag)
+        draw.text((168, 56), f"{tag_texto}  //  CHECKLIST TÉCNICO", fill="#94A3B8", font=font_tag)
 
-        # Título quebrado em linhas
-        linhas = textwrap.wrap(titulo, width=30)
-        y = 190
-        for linha in linhas[:4]:
-            draw.text((80, y), linha, fill="#F8FAFC", font=font_titulo)
-            y += 68
+        # Título principal
+        y = 128
+        for linha in textwrap.wrap(titulo, width=34)[:2]:
+            draw.text((88, y), linha, fill="#F8FAFC", font=font_titulo)
+            y += 56
 
-        # Rodapé minimalista
-        draw.line([(80, altura - 110), (largura - 80, altura - 110)], fill="#1E293B", width=2)
+        # Subtítulo
+        if subtitulo:
+            y += 6
+            for linha in textwrap.wrap(subtitulo, width=58)[:2]:
+                draw.text((88, y), linha, fill="#94A3B8", font=font_sub)
+                y += 32
+
+        # Blocos / Cards dos 3 itens
+        y_box = max(y + 24, 320)
+        for idx, item in enumerate(itens_card[:3], start=1):
+            draw.rounded_rectangle(
+                [88, y_box, largura - 88, y_box + 66],
+                radius=12,
+                fill="#111C31",
+                outline="#233554",
+                width=2,
+            )
+            # Número/accent em ciano
+            draw.rounded_rectangle([104, y_box + 15, 144, y_box + 51], radius=8, fill="#0284C7")
+            draw.text((117, y_box + 20), str(idx), fill="#FFFFFF", font=font_tag)
+            draw.text((164, y_box + 20), item[:62], fill="#E2E8F0", font=font_item)
+            y_box += 82
+
+        # Rodapé
         draw.text(
-            (80, altura - 80),
-            "Quality Assurance  •  API Testing  •  PostgreSQL",
-            fill="#94A3B8",
+            (88, altura - 88),
+            "Quality Assurance  •  API Testing  •  PostgreSQL  •  Backend",
+            fill="#64748B",
             font=font_footer,
         )
 
@@ -133,9 +169,8 @@ def gerar_imagem_card(titulo: str, pilar: str) -> bytes | None:
         img.save(buffer, format="PNG")
         return buffer.getvalue()
     except Exception as e:
-        print(f"Aviso: falha ao gerar card com Pillow ({e}). Seguindo apenas com texto.")
+        print(f"Aviso: falha ao gerar card ({e}). Seguindo apenas com texto.")
         return None
-
 
 def upload_imagem_linkedin(image_bytes: bytes) -> str | None:
     try:
@@ -233,6 +268,8 @@ def executar_postagem():
         asset_urn = None
         image_bytes = gerar_imagem_card(
             conteudo.get("tema", "Quality Assurance na Prática"),
+            conteudo.get("subtitulo", ""),
+            conteudo.get("itens_card", []),
             pilar_hoje,
         )
         if image_bytes:
